@@ -31,6 +31,13 @@ export class InjectionMachineScene {
       temp_motor: 70
     }
     
+    this.vibrationData = {
+      vibration_injection_unit: 10,
+      vibration_clamp_unit: 12,
+      vibration_hydraulic_pump: 15,
+      vibration_motor: 12
+    }
+    
     this.sensorNames = {
       temp_barrel_1: '料筒温度-1区',
       temp_barrel_2: '料筒温度-2区',
@@ -39,11 +46,20 @@ export class InjectionMachineScene {
       temp_mold_1: '模具温度-前模',
       temp_mold_2: '模具温度-后模',
       temp_hydraulic_oil: '液压油温度',
-      temp_motor: '电机温度'
+      temp_motor: '电机温度',
+      vibration_injection_unit: '注射单元振动',
+      vibration_clamp_unit: '合模单元振动',
+      vibration_hydraulic_pump: '液压泵振动',
+      vibration_motor: '电机振动'
     }
+    
+    this.vibrationComponents = {}
+    this.vibrationBasePositions = {}
     
     this.minTemp = 20
     this.maxTemp = 200
+    this.maxVibration = 50
+    this.vibrationIntensity = 0.02
     
     this.init()
   }
@@ -299,6 +315,13 @@ export class InjectionMachineScene {
     injectionBase.receiveShadow = true
     injectionGroup.add(injectionBase)
 
+    this.vibrationComponents.vibration_injection_unit = injectionGroup
+    this.vibrationBasePositions.vibration_injection_unit = {
+      x: injectionGroup.position.x,
+      y: injectionGroup.position.y,
+      z: injectionGroup.position.z
+    }
+
     this.machine.add(injectionGroup)
   }
 
@@ -399,6 +422,13 @@ export class InjectionMachineScene {
     clampBase.receiveShadow = true
     clampGroup.add(clampBase)
 
+    this.vibrationComponents.vibration_clamp_unit = clampGroup
+    this.vibrationBasePositions.vibration_clamp_unit = {
+      x: clampGroup.position.x,
+      y: clampGroup.position.y,
+      z: clampGroup.position.z
+    }
+
     this.machine.add(clampGroup)
   }
 
@@ -457,6 +487,20 @@ export class InjectionMachineScene {
     fan.position.set(-1.05, 1.2, 0)
     fan.castShadow = true
     hydraulicGroup.add(fan)
+
+    this.vibrationComponents.vibration_hydraulic_pump = pump
+    this.vibrationBasePositions.vibration_hydraulic_pump = {
+      x: pump.position.x,
+      y: pump.position.y,
+      z: pump.position.z
+    }
+
+    this.vibrationComponents.vibration_motor = motor
+    this.vibrationBasePositions.vibration_motor = {
+      x: motor.position.x,
+      y: motor.position.y,
+      z: motor.position.z
+    }
 
     this.machine.add(hydraulicGroup)
   }
@@ -528,6 +572,53 @@ export class InjectionMachineScene {
     }
   }
 
+  updateVibrationData(vibData) {
+    this.vibrationData = { ...this.vibrationData, ...vibData }
+  }
+
+  updatePlaybackData(sensors) {
+    if (!sensors) return
+    
+    const tempData = {}
+    const vibData = {}
+    
+    for (const [sensorId, sensor] of Object.entries(sensors)) {
+      if (sensorId.startsWith('temp_') && sensor.value !== undefined) {
+        tempData[sensorId] = sensor.value
+      }
+      if (sensorId.startsWith('vibration_') && sensor.value !== undefined) {
+        vibData[sensorId] = sensor.value
+      }
+    }
+    
+    if (Object.keys(tempData).length > 0) {
+      this.updateTemperatureData(tempData)
+    }
+    if (Object.keys(vibData).length > 0) {
+      this.updateVibrationData(vibData)
+    }
+  }
+
+  applyVibration(time) {
+    for (const [sensorId, component] of Object.entries(this.vibrationComponents)) {
+      if (!component || !this.vibrationBasePositions[sensorId]) continue
+      
+      const vibrationValue = this.vibrationData[sensorId] || 0
+      const intensity = (vibrationValue / this.maxVibration) * this.vibrationIntensity
+      
+      const basePos = this.vibrationBasePositions[sensorId]
+      const freq = sensorId.includes('motor') ? 50 : sensorId.includes('pump') ? 30 : 15
+      
+      const offsetX = Math.sin(time * freq + sensorId.length) * intensity
+      const offsetY = Math.cos(time * freq * 0.7 + sensorId.length * 2) * intensity * 0.6
+      const offsetZ = Math.sin(time * freq * 1.3 + sensorId.length * 1.5) * intensity * 0.4
+      
+      component.position.x = basePos.x + offsetX
+      component.position.y = basePos.y + offsetY
+      component.position.z = basePos.z + offsetZ
+    }
+  }
+
   onResize() {
     const width = this.container.clientWidth
     const height = this.container.clientHeight
@@ -548,6 +639,8 @@ export class InjectionMachineScene {
       this.temperatureZones.temp_hydraulic_oil.material.emissiveIntensity = 
         0.08 + pulse + ((this.temperatureData.temp_hydraulic_oil - this.minTemp) / (this.maxTemp - this.minTemp)) * 0.1
     }
+
+    this.applyVibration(time)
 
     if (this.autoRotate && this.controls) {
       this.controls.autoRotate = true

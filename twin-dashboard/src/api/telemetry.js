@@ -39,6 +39,10 @@ export function getTelemetryHistoryGrouped(params) {
   return api.get('/v1/twin/telemetry/history/grouped', { params })
 }
 
+export function getPlaybackSnapshot(params) {
+  return api.get('/v1/twin/playback/snapshot', { params })
+}
+
 export function healthCheck() {
   return api.get('/v1/twin/health')
 }

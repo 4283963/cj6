@@ -2,6 +2,7 @@ package com.factory.iot.controller;
 
 import com.factory.iot.common.Result;
 import com.factory.iot.dto.MachineStatusResponse;
+import com.factory.iot.dto.PlaybackResponse;
 import com.factory.iot.dto.TelemetryHistoryResponse;
 import com.factory.iot.dto.TelemetryRequest;
 import com.factory.iot.entity.TelemetryData;
@@ -68,6 +69,18 @@ public class TwinController {
                 machineId, sensorType, minutes);
         TelemetryHistoryResponse history = telemetryService.getTelemetryHistoryGrouped(machineId, sensorType, minutes);
         return Result.success(history);
+    }
+
+    @GetMapping("/playback/snapshot")
+    public Result<PlaybackResponse> getPlaybackSnapshot(
+            @RequestParam(required = false) String machineId,
+            @RequestParam(required = false) Long timestamp,
+            @RequestParam(required = false) Long startTime,
+            @RequestParam(required = false) Long endTime) {
+        log.debug("查询回放快照: machineId={}, timestamp={}, startTime={}, endTime={}",
+                machineId, timestamp, startTime, endTime);
+        PlaybackResponse snapshot = telemetryService.getPlaybackSnapshot(machineId, timestamp, startTime, endTime);
+        return Result.success(snapshot);
     }
 
     @GetMapping("/health")

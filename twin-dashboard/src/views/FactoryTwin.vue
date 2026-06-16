@@ -17,6 +17,18 @@
       </div>
     </header>
 
+    <TimelinePlayback
+      ref="timelineRef"
+      :is-playback-mode="isPlaybackMode"
+      :events="timelineEvents"
+      @mode-change="handleModeChange"
+      @play="handlePlaybackPlay"
+      @pause="handlePlaybackPause"
+      @seek="handlePlaybackSeek"
+      @speed-change="handleSpeedChange"
+      @range-change="handleRangeChange"
+    />
+
     <div class="dashboard-content">
       <aside class="left-panel">
         <DataPanel 
@@ -125,22 +137,37 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { getMachineStatus } from '../api/telemetry.js'
+import { getMachineStatus, getPlaybackSnapshot } from '../api/telemetry.js'
 import { InjectionMachineScene } from '../components/InjectionMachineScene.js'
 import DataPanel from '../components/DataPanel.vue'
 import TempLegend from '../components/TempLegend.vue'
 import HistoryChartModal from '../components/HistoryChartModal.vue'
+import TimelinePlayback from '../components/TimelinePlayback.vue'
 
 const sceneContainer = ref(null)
+const timelineRef = ref(null)
 const machineStatus = ref(null)
 const autoRotate = ref(false)
+const isPlaybackMode = ref(false)
 const historyModalVisible = ref(false)
 const historyModalTitle = ref('历史数据曲线')
 const historySensorType = ref('temperature')
 const clickTipVisible = ref(true)
+
+const playbackData = ref(null)
+const playbackStartTime = ref(0)
+const playbackEndTime = ref(0)
+const playbackSpeed = ref(10)
+const isPlaying = ref(false)
+
+const timelineEvents = computed(() => {
+  return playbackData.value?.events || []
+})
+
 let scene = null
 let dataFetchInterval = null
 let tipTimer = null
+let playbackFetchTimer = null
 
 const statusClass = computed(() => {
   if (!machineStatus.value) return 'status-unknown'
@@ -268,6 +295,219 @@ function closeHistoryModal() {
   historyModalVisible.value = false
 }
 
+function handleModeChange({ mode }) {
+  isPlaybackMode.value = mode === 'playback'
+  
+  if (isPlaybackMode.value) {
+    stopRealtimeData()
+    startPlaybackMode()
+  } else {
+    stopPlaybackMode()
+    startRealtimeData()
+  }
+}
+
+function handlePlaybackPlay({ currentTime, speed }) {
+  isPlaying.value = true
+  playbackSpeed.value = speed
+  startPlaybackFetch()
+}
+
+function handlePlaybackPause({ currentTime }) {
+  isPlaying.value = false
+  stopPlaybackFetch()
+  fetchPlaybackSnapshot(currentTime)
+}
+
+function handlePlaybackSeek({ currentTime }) {
+  fetchPlaybackSnapshot(currentTime)
+}
+
+function handleSpeedChange({ speed }) {
+  playbackSpeed.value = speed
+}
+
+function handleRangeChange({ startTime, endTime, date }) {
+  playbackStartTime.value = startTime
+  playbackEndTime.value = endTime
+  fetchPlaybackSnapshot(startTime)
+}
+
+function startRealtimeData() {
+  if (dataFetchInterval) return
+  dataFetchInterval = setInterval(() => {
+    fetchData()
+  }, 2000)
+  fetchData()
+}
+
+function stopRealtimeData() {
+  if (dataFetchInterval) {
+    clearInterval(dataFetchInterval)
+    dataFetchInterval = null
+  }
+}
+
+function startPlaybackMode() {
+  if (playbackStartTime.value && playbackEndTime.value) {
+    fetchPlaybackSnapshot(playbackStartTime.value)
+  }
+}
+
+function stopPlaybackMode() {
+  stopPlaybackFetch()
+  isPlaying.value = false
+  playbackData.value = null
+}
+
+function startPlaybackFetch() {
+  stopPlaybackFetch()
+  
+  const interval = 200 / playbackSpeed.value
+  
+  playbackFetchTimer = setInterval(() => {
+    if (!isPlaying.value) return
+    
+    const currentTime = timelineRef.value?.getCurrentTime?.() || playbackStartTime.value
+    fetchPlaybackSnapshot(currentTime)
+  }, interval)
+}
+
+function stopPlaybackFetch() {
+  if (playbackFetchTimer) {
+    clearInterval(playbackFetchTimer)
+    playbackFetchTimer = null
+  }
+}
+
+async function fetchPlaybackSnapshot(timestamp) {
+  try {
+    const params = {
+      timestamp: Math.floor(timestamp),
+      startTime: playbackStartTime.value,
+      endTime: playbackEndTime.value
+    }
+    
+    const response = await getPlaybackSnapshot(params)
+    const data = response.data
+    
+    if (data && data.sensors) {
+      playbackData.value = data
+      updatePlaybackDisplay(data)
+    }
+  } catch (error) {
+    console.warn('获取回放数据失败，使用模拟数据:', error.message)
+    generateMockPlaybackData(timestamp)
+  }
+}
+
+function generateMockPlaybackData(timestamp) {
+  const sensors = {}
+  const progress = (timestamp - playbackStartTime.value) / (playbackEndTime.value - playbackStartTime.value || 1)
+  
+  const tempSensors = [
+    { id: 'temp_barrel_1', name: '料筒温度-1区', base: 120, range: 30 },
+    { id: 'temp_barrel_2', name: '料筒温度-2区', base: 150, range: 25 },
+    { id: 'temp_barrel_3', name: '料筒温度-3区', base: 175, range: 20 },
+    { id: 'temp_nozzle', name: '喷嘴温度', base: 185, range: 15 },
+    { id: 'temp_mold_1', name: '模具温度-前模', base: 75, range: 20 },
+    { id: 'temp_mold_2', name: '模具温度-后模', base: 80, range: 15 },
+    { id: 'temp_hydraulic_oil', name: '液压油温度', base: 50, range: 25 },
+    { id: 'temp_motor', name: '电机温度', base: 65, range: 30 }
+  ]
+  
+  const pressureSensors = [
+    { id: 'pressure_injection', name: '注射压力', base: 180, range: 80 },
+    { id: 'pressure_holding', name: '保压压力', base: 120, range: 50 },
+    { id: 'pressure_back', name: '背压', base: 40, range: 30 },
+    { id: 'pressure_clamp', name: '合模压力', base: 200, range: 70 }
+  ]
+  
+  const vibrationSensors = [
+    { id: 'vibration_injection_unit', name: '注射单元振动', base: 8, range: 10 },
+    { id: 'vibration_clamp_unit', name: '合模单元振动', base: 10, range: 12 },
+    { id: 'vibration_hydraulic_pump', name: '液压泵振动', base: 15, range: 15 },
+    { id: 'vibration_motor', name: '电机振动', base: 12, range: 12 }
+  ]
+  
+  const allSensors = [...tempSensors, ...pressureSensors, ...vibrationSensors]
+  
+  allSensors.forEach(s => {
+    const wave = Math.sin(progress * Math.PI * 4 + s.id.length) * s.range * 0.5
+    const trend = progress > 0.6 && progress < 0.8 ? s.range * 0.8 : 0
+    const random = (Math.random() - 0.5) * s.range * 0.2
+    
+    const value = s.base + wave + trend + random
+    const minVal = s.base - s.range * 0.5
+    const maxVal = s.base + s.range * 1.5
+    
+    sensors[s.id] = {
+      sensorId: s.id,
+      sensorName: s.name,
+      sensorType: s.id.startsWith('temp_') ? 'temperature' : s.id.startsWith('pressure_') ? 'pressure' : 'vibration',
+      value: Math.max(minVal, Math.min(maxVal, value)),
+      unit: s.id.startsWith('temp_') ? '°C' : s.id.startsWith('pressure_') ? 'bar' : 'mm/s',
+      minValue: minVal,
+      maxValue: maxVal,
+      avgValue: s.base,
+      status: value > maxVal * 0.85 ? 'error' : value > maxVal * 0.7 ? 'warning' : 'normal'
+    }
+  })
+  
+  const mockData = {
+    machineId: 'INJ-MACHINE-001',
+    startTime: playbackStartTime.value,
+    endTime: playbackEndTime.value,
+    currentTime: timestamp,
+    speed: playbackSpeed.value,
+    isPlaying: isPlaying.value,
+    sensors,
+    events: []
+  }
+  
+  playbackData.value = mockData
+  updatePlaybackDisplay(mockData)
+}
+
+function updatePlaybackDisplay(data) {
+  if (!data || !data.sensors) return
+  
+  const sensors = data.sensors
+  
+  const tempSensors = {}
+  const pressureSensors = {}
+  const vibrationSensors = {}
+  
+  for (const [key, sensor] of Object.entries(sensors)) {
+    if (key.startsWith('temp_')) {
+      tempSensors[key] = sensor
+    } else if (key.startsWith('pressure_')) {
+      pressureSensors[key] = sensor
+    } else if (key.startsWith('vibration_')) {
+      vibrationSensors[key] = sensor
+    }
+  }
+  
+  if (!machineStatus.value) {
+    machineStatus.value = {}
+  }
+  
+  machineStatus.value = {
+    ...machineStatus.value,
+    machineId: data.machineId || machineStatus.value.machineId,
+    machineName: data.machineId ? `注塑机 ${data.machineId}` : machineStatus.value.machineName,
+    status: data.events && data.events.some(e => e.level === 'error') ? 'warning' : 'running',
+    temperatureSensors: tempSensors,
+    pressureSensors: pressureSensors,
+    vibrationSensors: vibrationSensors,
+    lastUpdateTime: data.currentTime || Date.now()
+  }
+  
+  if (scene) {
+    scene.updatePlaybackData(sensors)
+  }
+}
+
 async function fetchData() {
   try {
     const response = await getMachineStatus()
@@ -343,11 +583,7 @@ function toggleAutoRotate() {
 
 onMounted(() => {
   initScene()
-  fetchData()
-  
-  dataFetchInterval = setInterval(() => {
-    fetchData()
-  }, 2000)
+  startRealtimeData()
   
   tipTimer = setTimeout(() => {
     clickTipVisible.value = false
@@ -355,10 +591,9 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  if (dataFetchInterval) {
-    clearInterval(dataFetchInterval)
-    dataFetchInterval = null
-  }
+  stopRealtimeData()
+  stopPlaybackMode()
+  
   if (tipTimer) {
     clearTimeout(tipTimer)
     tipTimer = null

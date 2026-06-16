@@ -35,4 +35,17 @@ public interface TelemetryRepository extends JpaRepository<TelemetryData, Long> 
             @Param("startTime") LocalDateTime startTime);
 
     List<TelemetryData> findByMachineIdOrderByTimestampDesc(String machineId);
+
+    @Query("SELECT t FROM TelemetryData t WHERE t.machineId = :machineId AND t.timestamp >= :startTime AND t.timestamp <= :endTime ORDER BY t.timestamp ASC")
+    List<TelemetryData> findByMachineIdAndTimestampBetweenOrderByTimestampAsc(
+            @Param("machineId") String machineId,
+            @Param("startTime") LocalDateTime startTime,
+            @Param("endTime") LocalDateTime endTime);
+
+    @Query("SELECT t FROM TelemetryData t WHERE t.machineId = :machineId AND t.sensorType = :sensorType AND t.timestamp >= :startTime AND t.timestamp <= :endTime ORDER BY t.timestamp ASC")
+    List<TelemetryData> findByMachineIdAndSensorTypeAndTimestampBetweenOrderByTimestampAsc(
+            @Param("machineId") String machineId,
+            @Param("sensorType") String sensorType,
+            @Param("startTime") LocalDateTime startTime,
+            @Param("endTime") LocalDateTime endTime);
 }

@@ -1,6 +1,7 @@
 package com.factory.iot.service;
 
 import com.factory.iot.dto.MachineStatusResponse;
+import com.factory.iot.dto.PlaybackResponse;
 import com.factory.iot.dto.TelemetryHistoryResponse;
 import com.factory.iot.dto.TelemetryRequest;
 import com.factory.iot.entity.TelemetryData;
@@ -327,5 +328,141 @@ public class TelemetryService {
                 .sensors(sensors)
                 .queryTime(System.currentTimeMillis())
                 .build();
+    }
+
+    public PlaybackResponse getPlaybackSnapshot(String machineId, Long timestamp, Long startTime, Long endTime) {
+        String mid = (machineId != null && !machineId.isEmpty()) ? machineId : defaultMachineId;
+        
+        LocalDateTime queryTime;
+        if (timestamp != null) {
+            queryTime = LocalDateTime.ofInstant(
+                    new Date(timestamp).toInstant(),
+                    ZoneId.systemDefault());
+        } else {
+            queryTime = LocalDateTime.now();
+        }
+
+        LocalDateTime startLdt;
+        LocalDateTime endLdt;
+        if (startTime != null && endTime != null) {
+            startLdt = LocalDateTime.ofInstant(new Date(startTime).toInstant(), ZoneId.systemDefault());
+            endLdt = LocalDateTime.ofInstant(new Date(endTime).toInstant(), ZoneId.systemDefault());
+        } else {
+            startLdt = queryTime.minusHours(1);
+            endLdt = queryTime.plusHours(1);
+        }
+
+        List<TelemetryData> allData = telemetryRepository
+                .findByMachineIdAndTimestampBetweenOrderByTimestampAsc(mid, startLdt, endLdt);
+
+        Map<String, java.util.List<TelemetryData>> groupedBySensor = allData.stream()
+                .collect(java.util.stream.Collectors.groupingBy(TelemetryData::getSensorId));
+
+        Map<String, PlaybackResponse.SensorSnapshot> sensors = new LinkedHashMap<>();
+        java.util.List<PlaybackResponse.TimelineEvent> events = new ArrayList<>();
+
+        String[] allSensorIds = concatArrays(TEMP_SENSORS, PRESSURE_SENSORS, VIBRATION_SENSORS);
+        
+        for (String sensorId : allSensorIds) {
+            java.util.List<TelemetryData> sensorDataList = groupedBySensor.getOrDefault(
+                    sensorId, java.util.Collections.emptyList());
+
+            TelemetryData currentValue = findValueAtTime(sensorDataList, queryTime);
+
+            String sensorType = getSensorType(sensorId);
+            double minVal = sensorDataList.stream().mapToDouble(TelemetryData::getValue).min().orElse(0);
+            double maxVal = sensorDataList.stream().mapToDouble(TelemetryData::getValue).max().orElse(0);
+            double avgVal = sensorDataList.stream().mapToDouble(TelemetryData::getValue).average().orElse(0);
+
+            double value = currentValue != null ? currentValue.getValue() : 0;
+            String status = calculateStatus(sensorType, value, minVal, maxVal);
+            String unit = currentValue != null ? currentValue.getUnit() : "";
+
+            PlaybackResponse.SensorSnapshot snapshot = PlaybackResponse.SensorSnapshot.builder()
+                    .sensorId(sensorId)
+                    .sensorName(SENSOR_NAMES.getOrDefault(sensorId, sensorId))
+                    .sensorType(sensorType)
+                    .value(value)
+                    .unit(unit)
+                    .minValue(minVal)
+                    .maxValue(maxVal)
+                    .avgValue(Math.round(avgVal * 100.0) / 100.0)
+                    .status(status)
+                    .build();
+
+            sensors.put(sensorId, snapshot);
+
+            if ("warning".equals(status) || "error".equals(status)) {
+                events.add(PlaybackResponse.TimelineEvent.builder()
+                        .timestamp(currentValue != null 
+                                ? currentValue.getTimestamp().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                                : queryTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                        .type("sensor_alert")
+                        .level(status)
+                        .message(SENSOR_NAMES.getOrDefault(sensorId, sensorId) + 
+                                ("error".equals(status) ? " 异常" : " 预警"))
+                        .sensorId(sensorId)
+                        .value(value)
+                        .build());
+            }
+        }
+
+        return PlaybackResponse.builder()
+                .machineId(mid)
+                .startTime(startTime != null ? startTime : 
+                        startLdt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                .endTime(endTime != null ? endTime : 
+                        endLdt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                .currentTime(queryTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                .speed(1)
+                .isPlaying(false)
+                .sensors(sensors)
+                .events(events)
+                .build();
+    }
+
+    private TelemetryData findValueAtTime(java.util.List<TelemetryData> dataList, LocalDateTime targetTime) {
+        if (dataList == null || dataList.isEmpty()) {
+            return null;
+        }
+
+        for (int i = dataList.size() - 1; i >= 0; i--) {
+            TelemetryData data = dataList.get(i);
+            if (!data.getTimestamp().isAfter(targetTime)) {
+                return data;
+            }
+        }
+
+        return dataList.isEmpty() ? null : dataList.get(0);
+    }
+
+    private String getSensorType(String sensorId) {
+        if (sensorId.startsWith("temp_")) return "temperature";
+        if (sensorId.startsWith("pressure_")) return "pressure";
+        if (sensorId.startsWith("vibration_")) return "vibration";
+        return "unknown";
+    }
+
+    private String calculateStatus(String sensorType, double value, double min, double max) {
+        if (max == min) return "normal";
+        double ratio = (value - min) / (max - min);
+        
+        if (ratio > 0.85) return "error";
+        if (ratio > 0.7) return "warning";
+        return "normal";
+    }
+
+    private String[] concatArrays(String[]... arrays) {
+        int totalLength = 0;
+        for (String[] array : arrays) {
+            totalLength += array.length;
+        }
+        String[] result = new String[totalLength];
+        int index = 0;
+        for (String[] array : arrays) {
+            System.arraycopy(array, 0, result, index, array.length);
+            index += array.length;
+        }
+        return result;
     }
 }
