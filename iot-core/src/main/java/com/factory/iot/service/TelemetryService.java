@@ -1,6 +1,7 @@
 package com.factory.iot.service;
 
 import com.factory.iot.dto.MachineStatusResponse;
+import com.factory.iot.dto.TelemetryHistoryResponse;
 import com.factory.iot.dto.TelemetryRequest;
 import com.factory.iot.entity.TelemetryData;
 import com.factory.iot.repository.TelemetryRepository;
@@ -259,5 +260,72 @@ public class TelemetryService {
             return telemetryRepository.findByMachineIdAndSensorTypeAndTimestampAfter(mid, sensorType, startTime);
         }
         return telemetryRepository.findByMachineIdAndTimestampAfter(mid, startTime);
+    }
+
+    public TelemetryHistoryResponse getTelemetryHistoryGrouped(String machineId, String sensorType, Integer minutes) {
+        String mid = (machineId != null && !machineId.isEmpty()) ? machineId : defaultMachineId;
+        int mins = (minutes != null && minutes > 0) ? minutes : 30;
+        LocalDateTime startTime = LocalDateTime.now().minusMinutes(mins);
+
+        List<TelemetryData> allData;
+        if (sensorType != null && !sensorType.isEmpty()) {
+            allData = telemetryRepository.findByMachineIdAndSensorTypeAndTimestampAfter(mid, sensorType, startTime);
+        } else {
+            allData = telemetryRepository.findByMachineIdAndTimestampAfter(mid, startTime);
+        }
+
+        Map<String, java.util.List<TelemetryData>> groupedBySensor = allData.stream()
+                .collect(java.util.stream.Collectors.groupingBy(TelemetryData::getSensorId));
+
+        Map<String, TelemetryHistoryResponse.SensorHistoryData> sensors = new LinkedHashMap<>();
+
+        String[] sensorIds;
+        if ("temperature".equals(sensorType)) {
+            sensorIds = TEMP_SENSORS;
+        } else if ("pressure".equals(sensorType)) {
+            sensorIds = PRESSURE_SENSORS;
+        } else if ("vibration".equals(sensorType)) {
+            sensorIds = VIBRATION_SENSORS;
+        } else {
+            sensorIds = groupedBySensor.keySet().toArray(new String[0]);
+        }
+
+        for (String sensorId : sensorIds) {
+            java.util.List<TelemetryData> sensorDataList = groupedBySensor.getOrDefault(sensorId, java.util.Collections.emptyList());
+
+            java.util.List<TelemetryHistoryResponse.DataPoint> dataPoints = sensorDataList.stream()
+                    .map(d -> TelemetryHistoryResponse.DataPoint.builder()
+                            .timestamp(d.getTimestamp().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+                            .value(d.getValue())
+                            .build())
+                    .collect(java.util.stream.Collectors.toList());
+
+            double minVal = sensorDataList.stream().mapToDouble(TelemetryData::getValue).min().orElse(0);
+            double maxVal = sensorDataList.stream().mapToDouble(TelemetryData::getValue).max().orElse(0);
+            double avgVal = sensorDataList.stream().mapToDouble(TelemetryData::getValue).average().orElse(0);
+
+            String unit = sensorDataList.isEmpty() ? "" : sensorDataList.get(0).getUnit();
+
+            TelemetryHistoryResponse.SensorHistoryData sensorHistory = TelemetryHistoryResponse.SensorHistoryData.builder()
+                    .sensorId(sensorId)
+                    .sensorName(SENSOR_NAMES.getOrDefault(sensorId, sensorId))
+                    .unit(unit)
+                    .dataPoints(dataPoints)
+                    .dataCount(dataPoints.size())
+                    .minValue(minVal)
+                    .maxValue(maxVal)
+                    .avgValue(Math.round(avgVal * 100.0) / 100.0)
+                    .build();
+
+            sensors.put(sensorId, sensorHistory);
+        }
+
+        return TelemetryHistoryResponse.builder()
+                .machineId(mid)
+                .sensorType(sensorType)
+                .minutes(mins)
+                .sensors(sensors)
+                .queryTime(System.currentTimeMillis())
+                .build();
     }
 }

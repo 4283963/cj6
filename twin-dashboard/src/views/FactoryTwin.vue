@@ -107,6 +107,19 @@
         </div>
       </aside>
     </div>
+
+    <HistoryChartModal
+      v-if="historyModalVisible"
+      :visible="historyModalVisible"
+      :title="historyModalTitle"
+      :sensor-type="historySensorType"
+      :machine-id="machineStatus?.machineId"
+      @close="closeHistoryModal"
+    />
+
+    <div v-if="clickTipVisible" class="click-tip">
+      💡 点击3D模型上的发光区域，查看历史数据曲线
+    </div>
   </div>
 </template>
 
@@ -116,12 +129,18 @@ import { getMachineStatus } from '../api/telemetry.js'
 import { InjectionMachineScene } from '../components/InjectionMachineScene.js'
 import DataPanel from '../components/DataPanel.vue'
 import TempLegend from '../components/TempLegend.vue'
+import HistoryChartModal from '../components/HistoryChartModal.vue'
 
 const sceneContainer = ref(null)
 const machineStatus = ref(null)
 const autoRotate = ref(false)
+const historyModalVisible = ref(false)
+const historyModalTitle = ref('历史数据曲线')
+const historySensorType = ref('temperature')
+const clickTipVisible = ref(true)
 let scene = null
 let dataFetchInterval = null
+let tipTimer = null
 
 const statusClass = computed(() => {
   if (!machineStatus.value) return 'status-unknown'
@@ -222,8 +241,31 @@ const alarms = computed(() => {
 
 function initScene() {
   if (sceneContainer.value) {
-    scene = new InjectionMachineScene(sceneContainer.value)
+    scene = new InjectionMachineScene(sceneContainer.value, {
+      onZoneClick: handleZoneClick
+    })
   }
+}
+
+function handleZoneClick(zoneInfo) {
+  console.log('点击了温度区域:', zoneInfo)
+  historyModalTitle.value = `${zoneInfo.sensorName} - 历史温度曲线`
+  historySensorType.value = 'temperature'
+  historyModalVisible.value = true
+  
+  if (clickTipVisible.value) {
+    clickTipVisible.value = false
+  }
+}
+
+function openVibrationHistory() {
+  historyModalTitle.value = '振动传感器 - 历史曲线'
+  historySensorType.value = 'vibration'
+  historyModalVisible.value = true
+}
+
+function closeHistoryModal() {
+  historyModalVisible.value = false
 }
 
 async function fetchData() {
@@ -294,9 +336,8 @@ function resetCamera() {
 
 function toggleAutoRotate() {
   autoRotate.value = !autoRotate.value
-  if (scene && scene.controls) {
-    scene.controls.autoRotate = autoRotate.value
-    scene.controls.autoRotateSpeed = 1.0
+  if (scene) {
+    scene.setAutoRotate(autoRotate.value)
   }
 }
 
@@ -307,14 +348,24 @@ onMounted(() => {
   dataFetchInterval = setInterval(() => {
     fetchData()
   }, 2000)
+  
+  tipTimer = setTimeout(() => {
+    clickTipVisible.value = false
+  }, 5000)
 })
 
 onUnmounted(() => {
   if (dataFetchInterval) {
     clearInterval(dataFetchInterval)
+    dataFetchInterval = null
+  }
+  if (tipTimer) {
+    clearTimeout(tipTimer)
+    tipTimer = null
   }
   if (scene) {
     scene.dispose()
+    scene = null
   }
 })
 </script>
@@ -583,5 +634,41 @@ onUnmounted(() => {
 
 .alarm-text {
   color: #e0eeff;
+}
+
+.click-tip {
+  position: fixed;
+  bottom: 30px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 24px;
+  background: rgba(0, 170, 255, 0.15);
+  border: 1px solid rgba(0, 170, 255, 0.4);
+  border-radius: 24px;
+  color: #66ccff;
+  font-size: 14px;
+  z-index: 100;
+  animation: fadeInUp 0.5s ease, pulse 2s ease-in-out infinite 0.5s;
+  backdrop-filter: blur(10px);
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 20px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    box-shadow: 0 0 10px rgba(0, 170, 255, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 20px rgba(0, 170, 255, 0.6);
+  }
 }
 </style>

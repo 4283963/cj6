@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { getTemperatureColorHex } from '../utils/colorGradient.js'
 
 export class InjectionMachineScene {
-  constructor(container) {
+  constructor(container, options = {}) {
     this.container = container
     this.scene = null
     this.camera = null
@@ -11,8 +11,14 @@ export class InjectionMachineScene {
     this.controls = null
     this.machine = null
     this.temperatureZones = {}
+    this.clickableMeshes = []
     this.animationId = null
     this.clock = null
+    this.raycaster = new THREE.Raycaster()
+    this.mouse = new THREE.Vector2()
+    
+    this.onZoneClick = options.onZoneClick || null
+    this.autoRotate = false
     
     this.temperatureData = {
       temp_barrel_1: 120,
@@ -23,6 +29,17 @@ export class InjectionMachineScene {
       temp_mold_2: 85,
       temp_hydraulic_oil: 55,
       temp_motor: 70
+    }
+    
+    this.sensorNames = {
+      temp_barrel_1: '料筒温度-1区',
+      temp_barrel_2: '料筒温度-2区',
+      temp_barrel_3: '料筒温度-3区',
+      temp_nozzle: '喷嘴温度',
+      temp_mold_1: '模具温度-前模',
+      temp_mold_2: '模具温度-后模',
+      temp_hydraulic_oil: '液压油温度',
+      temp_motor: '电机温度'
     }
     
     this.minTemp = 20
@@ -67,6 +84,8 @@ export class InjectionMachineScene {
     this.createGridHelper()
 
     window.addEventListener('resize', this.onResize.bind(this))
+    this.renderer.domElement.addEventListener('click', this.onCanvasClick.bind(this))
+    this.renderer.domElement.addEventListener('mousemove', this.onCanvasMouseMove.bind(this))
     
     this.animate()
   }
@@ -530,26 +549,93 @@ export class InjectionMachineScene {
         0.08 + pulse + ((this.temperatureData.temp_hydraulic_oil - this.minTemp) / (this.maxTemp - this.minTemp)) * 0.1
     }
 
+    if (this.autoRotate && this.controls) {
+      this.controls.autoRotate = true
+    }
+
     this.controls.update()
     this.renderer.render(this.scene, this.camera)
+  }
+
+  onCanvasClick(event) {
+    if (!this.onZoneClick) return
+    
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+    this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+    
+    this.raycaster.setFromCamera(this.mouse, this.camera)
+    
+    const meshes = Object.values(this.temperatureZones)
+    const intersects = this.raycaster.intersectObjects(meshes, false)
+    
+    if (intersects.length > 0) {
+      const clickedMesh = intersects[0].object
+      for (const [sensorId, mesh] of Object.entries(this.temperatureZones)) {
+        if (mesh === clickedMesh) {
+          this.onZoneClick({
+            sensorId,
+            sensorName: this.sensorNames[sensorId] || sensorId,
+            temperature: this.temperatureData[sensorId]
+          })
+          break
+        }
+      }
+    }
+  }
+
+  onCanvasMouseMove(event) {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+    this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+    
+    this.raycaster.setFromCamera(this.mouse, this.camera)
+    
+    const meshes = Object.values(this.temperatureZones)
+    const intersects = this.raycaster.intersectObjects(meshes, false)
+    
+    if (intersects.length > 0) {
+      this.renderer.domElement.style.cursor = 'pointer'
+    } else {
+      this.renderer.domElement.style.cursor = 'default'
+    }
+  }
+
+  setAutoRotate(enable) {
+    this.autoRotate = enable
+    if (this.controls) {
+      this.controls.autoRotate = enable
+    }
   }
 
   dispose() {
     if (this.animationId) {
       cancelAnimationFrame(this.animationId)
+      this.animationId = null
     }
     
-    window.removeEventListener('resize', this.onResize.bind(this))
+    window.removeEventListener('resize', this._onResize || this.onResize)
+    if (this.renderer && this.renderer.domElement) {
+      this.renderer.domElement.removeEventListener('click', this._onCanvasClick || this.onCanvasClick)
+      this.renderer.domElement.removeEventListener('mousemove', this._onCanvasMouseMove || this.onCanvasMouseMove)
+    }
     
     if (this.renderer) {
       this.renderer.dispose()
       if (this.renderer.domElement && this.container) {
         this.container.removeChild(this.renderer.domElement)
       }
+      this.renderer = null
     }
     
     if (this.controls) {
       this.controls.dispose()
+      this.controls = null
     }
+    
+    this.scene = null
+    this.camera = null
+    this.machine = null
+    this.temperatureZones = {}
   }
 }
